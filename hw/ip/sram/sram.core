@@ -1,0 +1,20 @@
+CAPI=2:
+name: ogremagi:ip:sram:0.1.0
+description: Parameterized single-port SRAM wrapper with simulation and synthesis blackbox backends
+
+filesets:
+  sim_model:
+    files:
+      - sim/ogremagi_sram_sp.sv
+    file_type: systemVerilogSource
+
+  synth_bb:
+    files:
+      - synth/ogremagi_sram_sp.sv
+    file_type: systemVerilogSource
+
+targets:
+  default:
+    filesets:
+      - "tool_yosys ? (synth_bb)"
+      - "!tool_yosys ? (sim_model)"

@@ -1,0 +1,85 @@
+CAPI=2:
+name: ogremagi:sys:ogremagi:0.1.0
+description: OgreMagi Asymmetric Dual-Core VexiiRiscv SoC top-level entry
+
+filesets:
+  soc:
+    depend:
+      - ogremagi:soc:ogremagi_soc:0.1.0
+  verilator_tb:
+    depend:
+      - ogremagi:tb:verilator_tb:0.1.0
+
+parameters:
+  elf:
+    datatype: file
+    description: Bare-metal ELF/hex workload to load at runtime
+    paramtype: cmdlinearg
+  trace:
+    datatype: bool
+    default: false
+    description: Enable FST waveform dump
+    paramtype: cmdlinearg
+  max_cycles:
+    datatype: int
+    default: 100000
+    description: Maximum simulation cycles before exit
+    paramtype: cmdlinearg
+
+targets:
+  default: &default
+    filesets:
+      - soc
+    toplevel: OgreMagiSoc
+
+  lint:
+    <<: *default
+    description: Verilator RTL lint check
+    default_tool: verilator
+    tools:
+      verilator:
+        mode: lint-only
+        verilator_options:
+          - "-Wall"
+          - "-Wno-UNUSED"
+          - "-Wno-UNDRIVEN"
+          - "-Wno-WIDTH"
+          - "-Wno-DECLFILENAME"
+          - "-Wno-PINCONNECTEMPTY"
+          - "-Wno-UNSIGNED"
+          - "-Wno-SYNCASYNCNET"
+
+  sim:
+    <<: *default
+    description: Verilator C++ SoC simulation (supports --flag=arch_single_big / arch_sym_dual)
+    default_tool: verilator
+    filesets:
+      - soc
+      - verilator_tb
+    parameters:
+      - elf
+      - trace
+      - max_cycles
+    tools:
+      verilator:
+        mode: cc
+        verilator_options:
+          - "--trace-fst"
+          - "--threads"
+          - "4"
+          - "-O3"
+          - "-Wno-WIDTH"
+          - "-Wno-UNUSED"
+          - "-Wno-DECLFILENAME"
+          - "-Wno-PINCONNECTEMPTY"
+          - "-Wno-UNSIGNED"
+          - "-Wno-SYNCASYNCNET"
+
+  synth_yosys:
+    <<: *default
+    description: Yosys synthesis for logic PPA evaluation
+    default_tool: yosys
+    tools:
+      yosys:
+        yosys_synth_options:
+          - "-flatten"

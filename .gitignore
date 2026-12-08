@@ -1,0 +1,22 @@
+# FuseSoC & EDA build artifacts
+build/
+*.vcd
+*.fst
+*.log
+
+# Scala / sbt / Mill / IDE
+hw/target/
+hw/project/target/
+hw/project/project/
+hw/ogremagi/target/
+hw/ogremagi/gen/
+.bsp/
+.metals/
+.bloop/
+.idea/
+*.iml
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/

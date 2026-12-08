@@ -1,0 +1,43 @@
+CAPI=2:
+name: ogremagi:soc:ogremagi_soc:0.1.0
+description: OgreMagi SpinalHDL SoC RTL generator core
+
+filesets:
+  deps:
+    depend:
+      - ogremagi:ip:sram:0.1.0
+
+generators:
+  spinal_soc_gen:
+    interpreter: python3
+    command: ../../scripts/gen_spinal_soc.py
+    description: Invoke SpinalHDL OgreMagiGen via sbt to emit SoC Verilog
+
+generate:
+  gen_asym_dual:
+    generator: spinal_soc_gen
+    parameters:
+      arch: asym_dual
+      shared_ram_kb: 64
+      little_priv_ram_kb: 32
+
+  gen_single_big:
+    generator: spinal_soc_gen
+    parameters:
+      arch: single_big
+      shared_ram_kb: 64
+
+  gen_sym_dual_big:
+    generator: spinal_soc_gen
+    parameters:
+      arch: sym_dual_big
+      shared_ram_kb: 64
+
+targets:
+  default:
+    filesets:
+      - deps
+    generate:
+      - "arch_single_big ? (gen_single_big)"
+      - "arch_sym_dual ? (gen_sym_dual_big)"
+      - "!arch_single_big ? (!arch_sym_dual ? (gen_asym_dual))"

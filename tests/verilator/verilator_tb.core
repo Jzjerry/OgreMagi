@@ -1,0 +1,14 @@
+CAPI=2:
+name: ogremagi:tb:verilator_tb:0.1.0
+description: Verilator C++ simulation harness for OgreMagiSoc
+
+filesets:
+  tb:
+    files:
+      - src/sim_main.cpp
+    file_type: cppSource
+
+targets:
+  default:
+    filesets:
+      - tb
