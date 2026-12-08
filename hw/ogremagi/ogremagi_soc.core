@@ -1,6 +1,6 @@
 CAPI=2:
 name: ogremagi:soc:ogremagi_soc:0.1.0
-description: OgreMagi SpinalHDL SoC RTL generator core
+description: OgreMagi SpinalHDL SoC RTL generator core (YAML/JSON preset & DSE config driven)
 
 filesets:
   deps:
@@ -11,27 +11,23 @@ generators:
   spinal_soc_gen:
     interpreter: python3
     command: ../../scripts/gen_spinal_soc.py
-    description: Invoke SpinalHDL OgreMagiGen via sbt to emit SoC Verilog
+    description: Invoke SpinalHDL OgreMagiGen via sbt using YAML/JSON SoC config
 
 generate:
   gen_asym_dual:
     generator: spinal_soc_gen
     parameters:
-      arch: asym_dual
-      shared_ram_kb: 64
-      little_priv_ram_kb: 32
+      config_file: ../../specs/presets/asym_dual.yaml
 
   gen_single_big:
     generator: spinal_soc_gen
     parameters:
-      arch: single_big
-      shared_ram_kb: 64
+      config_file: ../../specs/presets/single_big.yaml
 
   gen_sym_dual_big:
     generator: spinal_soc_gen
     parameters:
-      arch: sym_dual_big
-      shared_ram_kb: 64
+      config_file: ../../specs/presets/sym_dual_big.yaml
 
 targets:
   default:

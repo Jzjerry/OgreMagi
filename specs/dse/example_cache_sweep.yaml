@@ -1,0 +1,21 @@
+name: example_cache_sweep
+description: "Quick DSE sweep exploring LittleCore branch prediction & Shared L2 sizing"
+base_config: specs/presets/asym_dual.yaml
+strategy: grid
+seed: 42
+
+space:
+  cores.little.branch_pred.btb: [false, true]
+  memory_hierarchy.l2.size_kb: [64, 128]
+
+constraints:
+  - "cores.little.lsu_l1.sets * cores.little.lsu_l1.ways <= cores.big.lsu_l1.sets * cores.big.lsu_l1.ways"
+
+evaluators:
+  - type: core_perf
+    cores: ["big", "little"]
+    benches: ["dhrystone"]
+  - type: soc_sim
+    elf: sw/build/dual_coherency.elf
+    pass_policy: all
+    timeout_cycles: 500000

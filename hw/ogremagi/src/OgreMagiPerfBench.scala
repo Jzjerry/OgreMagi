@@ -6,22 +6,23 @@ import vexiiriscv.ParamSimple
 import vexiiriscv.tester.{TestBench, TestOptions}
 
 import java.io.File
+import java.security.MessageDigest
 
 /**
  * Standalone single-core performance benchmark runner for OgreMagi BigCore / LittleCore.
  *
- * Uses the exact BigCore / LittleCore configurations defined in OgreMagiParam and runs
- * NaxSoftware baremetal CoreMark and Dhrystone ELFs via VexiiRiscv's TestBench harness
- * (ideal 1-cycle memory response, ROI probe stats enabled).
+ * Loads BigCore / LittleCore configurations from --config <yaml|json> (or OgreMagiParam defaults)
+ * and runs NaxSoftware baremetal CoreMark and Dhrystone ELFs via VexiiRiscv's TestBench harness.
  */
 object OgreMagiPerfBench extends App {
-  var coreName  = "big"
-  var benchSel  = "all"
-  var naxDir    = new File("../cpu/ext/NaxSoftware")
-  var wsPath    = "../../build/perf/simWorkspace"
-  var isaOvr    = Option.empty[String]
-  var withWave  = false
-  var failAfter = 600000000L
+  var coreName   = "big"
+  var benchSel   = "all"
+  var configFile = Option.empty[File]
+  var naxDir     = new File("../cpu/ext/NaxSoftware")
+  var wsPath     = "../../build/perf/simWorkspace"
+  var isaOvr     = Option.empty[String]
+  var withWave   = false
+  var failAfter  = 600000000L
 
   val parser = new scopt.OptionParser[Unit]("OgreMagiPerfBench") {
     head("OgreMagi Standalone Core Performance Benchmark (CoreMark / Dhrystone)")
@@ -33,8 +34,11 @@ object OgreMagiPerfBench extends App {
       .text("Benchmark to run: coremark | dhrystone | all (default: all)")
       .validate(v => if (Set("coremark", "dhrystone", "all").contains(v)) success else failure("invalid benchmark"))
       .action { (v, _) => benchSel = v }
+    opt[String]("config")
+      .text("Path to YAML or JSON SoC configuration file")
+      .action { (v, _) => configFile = Some(new File(v)) }
     opt[String]("nax-dir")
-      .text("Path to NaxSoftware directory (default: cpu/ext/NaxSoftware)")
+      .text("Path to NaxSoftware directory (default: ../cpu/ext/NaxSoftware)")
       .action { (v, _) => naxDir = new File(v) }
     opt[String]("workspace")
       .text("SpinalSim workspace root directory")
@@ -55,7 +59,6 @@ object OgreMagiPerfBench extends App {
   def resolveNaxIsa(param: ParamSimple): String = {
     val sb = new StringBuilder(s"rv${param.xlen}i")
     if (param.extension.withMul && param.extension.withDiv) {
-      // NaxSoftware builds M benchmarks under rv{32,64}ima* (no atomic instructions used in coremark/dhrystone)
       sb.append("ma")
     }
     if (param.extension.withRvf) sb.append("f")
@@ -64,7 +67,15 @@ object OgreMagiPerfBench extends App {
     sb.toString()
   }
 
+  def shortHash(s: String): String = {
+    val md = MessageDigest.getInstance("SHA-256")
+    md.digest(s.getBytes("UTF-8")).take(5).map(b => f"${b & 0xff}%02x").mkString
+  }
+
   val socParam = new OgreMagiParam()
+  configFile.foreach(f => socParam.configFile = Some(f))
+  socParam.legalize()
+
   val coreParam: ParamSimple = coreName match {
     case "big"    => socParam.bigCore
     case "little" => socParam.littleCore
@@ -81,23 +92,24 @@ object OgreMagiPerfBench extends App {
     case "all"       => Seq("coremark" -> "coremark_vexii", "dhrystone" -> "dhrystone_vexii")
   }
 
+  val coreNameStr = coreParam.getName()
   val simConfig = SpinalSimConfig()
     .withConfig(SpinalConfig())
     .workspacePath(wsPath)
-    .workspaceName(s"ogremagi_perf_$coreName")
+    .workspaceName(s"ogremagi_perf_${coreName}_${shortHash(coreNameStr)}")
     .withVerilator
   if (withWave) {
     simConfig.withFstWave
   }
 
-  println(s"[OgreMagiPerfBench] Compiling core='$coreName' isa='$isa' config='${coreParam.getName()}'")
+  println(s"[OgreMagiPerfBench] Compiling core='$coreName' isa='$isa' config='$coreNameStr'")
   val compiled = simConfig.compile(TestBench.makeDut(coreParam, cpuCount = 1))
 
   for ((benchKey, naxName) <- benches) {
     val elfFile = new File(naxDir, s"baremetal/$naxName/build/$isa/$naxName.elf")
     require(elfFile.exists(), s"Benchmark ELF not found: ${elfFile.getAbsolutePath}")
 
-    println(s"=== OGREMAGI_PERF_START core=$coreName bench=$benchKey isa=$isa param=${coreParam.getName()} ===")
+    println(s"=== OGREMAGI_PERF_START core=$coreName bench=$benchKey isa=$isa param=$coreNameStr ===")
     System.out.flush()
 
     val testOpt = new TestOptions()

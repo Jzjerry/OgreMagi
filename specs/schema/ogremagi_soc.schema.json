@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ogremagi.local/specs/schema/ogremagi_soc.schema.json",
+  "title": "OgreMagi SoC Configuration",
+  "description": "Declarative SoC & DSE configuration schema for OgreMagi asymmetric dual-core VexiiRiscv SoC.",
+  "type": "object",
+  "required": ["schema_version", "name", "system", "memory_hierarchy", "cores"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "name": { "type": "string", "minLength": 1 },
+    "description": { "type": "string" },
+    "system": {
+      "type": "object",
+      "required": ["arch"],
+      "additionalProperties": false,
+      "properties": {
+        "arch": { "type": "string", "enum": ["asym_dual", "single_big", "sym_dual_big"] },
+        "freq_mhz": { "type": "integer", "minimum": 1, "default": 100 },
+        "shared_ram_kb": { "type": "integer", "minimum": 16, "default": 512 },
+        "with_debug": { "type": "boolean", "default": false }
+      }
+    },
+    "memory_hierarchy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "coherency": { "type": "boolean", "default": true },
+        "l2": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enable": { "type": "boolean", "default": true },
+            "size_kb": { "type": "integer", "minimum": 0, "default": 128 },
+            "ways": { "type": "integer", "enum": [1, 2, 4, 8, 16], "default": 4 }
+          }
+        },
+        "little_priv_sram": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enable": { "type": "boolean", "default": false },
+            "base_addr": { "type": "integer", "minimum": 0, "default": 1073741824 },
+            "size_kb": { "type": "integer", "minimum": 0, "default": 32 }
+          }
+        },
+        "ext_mem": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enable": { "type": "boolean", "default": false },
+            "ready_factor": { "type": "number", "exclusiveMinimum": 0.0, "maximum": 1.0, "default": 1.0 }
+          }
+        }
+      }
+    },
+    "cores": {
+      "type": "object",
+      "required": ["big", "little"],
+      "additionalProperties": false,
+      "properties": {
+        "big": { "$ref": "#/$defs/coreConfig" },
+        "little": { "$ref": "#/$defs/coreConfig" }
+      }
+    }
+  },
+  "$defs": {
+    "coreConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "xlen": { "type": "integer", "enum": [32, 64], "default": 32 },
+        "isa": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": ["m", "a", "c"]
+        },
+        "decoders": { "type": "integer", "enum": [1, 2], "default": 1 },
+        "lanes": { "type": "integer", "enum": [1, 2], "default": 1 },
+        "allow_bypass_from": { "type": "integer", "minimum": 0, "default": 0 },
+        "late_alu": { "type": "boolean", "default": false },
+        "relaxed_branch": { "type": "boolean", "default": true },
+        "aligner_buffer": { "type": "boolean", "default": true },
+        "dispatcher_buffer": { "type": "boolean", "default": false },
+        "branch_pred": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "btb": { "type": "boolean", "default": false },
+            "btb_sets": { "type": "integer", "enum": [32, 64, 128, 256, 512, 1024], "default": 512 },
+            "gshare": { "type": "boolean", "default": false },
+            "ras": { "type": "boolean", "default": false }
+          }
+        },
+        "fetch_l1": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enable": { "type": "boolean", "default": true },
+            "sets": { "type": "integer", "enum": [8, 16, 32, 64, 128, 256], "default": 64 },
+            "ways": { "type": "integer", "enum": [1, 2, 4, 8], "default": 4 },
+            "refill_count": { "type": "integer", "minimum": 1, "maximum": 8, "default": 2 },
+            "prefetch": { "type": "string", "enum": ["none", "nl"], "default": "none" },
+            "reduced_bank": { "type": "boolean", "default": false },
+            "mem_data_width_min": { "type": "integer", "enum": [32, 64, 128], "default": 64 }
+          }
+        },
+        "lsu_l1": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enable": { "type": "boolean", "default": true },
+            "sets": { "type": "integer", "enum": [8, 16, 32, 64, 128, 256], "default": 64 },
+            "ways": { "type": "integer", "enum": [1, 2, 4, 8], "default": 4 },
+            "refill_count": { "type": "integer", "minimum": 1, "maximum": 16, "default": 2 },
+            "writeback_count": { "type": "integer", "minimum": 1, "maximum": 16, "default": 2 },
+            "store_buffer_slots": { "type": "integer", "minimum": 0, "maximum": 16, "default": 0 },
+            "store_buffer_ops": { "type": "integer", "minimum": 0, "maximum": 128, "default": 0 },
+            "hardware_prefetch": { "type": "string", "enum": ["none", "rpt"], "default": "none" },
+            "bypass": { "type": "boolean", "default": true },
+            "mem_data_width_min": { "type": "integer", "enum": [32, 64, 128], "default": 64 }
+          }
+        },
+        "accel": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": { "type": "string", "enum": ["none", "lowbit_simd", "tight_mac", "cfu", "fpu"], "default": "none" },
+            "lanes": { "type": "integer", "minimum": 0, "default": 0 },
+            "weight_bits": { "type": "integer", "minimum": 0, "default": 4 }
+          }
+        }
+      }
+    }
+  }
+}

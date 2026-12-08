@@ -48,6 +48,7 @@ targets:
           - "-Wno-PINCONNECTEMPTY"
           - "-Wno-UNSIGNED"
           - "-Wno-SYNCASYNCNET"
+          - "-Wno-CMPCONST"
 
   sim:
     <<: *default
@@ -74,6 +75,7 @@ targets:
           - "-Wno-PINCONNECTEMPTY"
           - "-Wno-UNSIGNED"
           - "-Wno-SYNCASYNCNET"
+          - "-Wno-CMPCONST"
 
   synth_yosys:
     <<: *default

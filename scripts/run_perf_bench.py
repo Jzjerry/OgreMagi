@@ -98,13 +98,23 @@ def extract_results(log_text: str) -> list:
     return results
 
 
-def run_core(core: str, bench: str, out_dir: Path, isa: str | None, with_wave: bool, sbt_bin: str) -> list:
+def run_core(
+    core: str,
+    bench: str,
+    out_dir: Path,
+    isa: str | None,
+    with_wave: bool,
+    sbt_bin: str,
+    config_file: Path | None = None,
+) -> list:
     bench_args = [
         f"--core={core}",
         f"--bench={bench}",
         f"--nax-dir={(HW_DIR / 'cpu' / 'ext' / 'NaxSoftware').resolve()}",
         f"--workspace={out_dir / 'simWorkspace'}",
     ]
+    if config_file is not None:
+        bench_args.append(f"--config={config_file.resolve()}")
     if isa:
         bench_args.append(f"--isa={isa}")
     if with_wave:
@@ -187,6 +197,12 @@ def main():
         help="Benchmark(s) to run (default: all)",
     )
     parser.add_argument(
+        "--config",
+        type=Path,
+        default=None,
+        help="Optional YAML/JSON SoC configuration file",
+    )
+    parser.add_argument(
         "--isa",
         default=None,
         help="Override NaxSoftware ISA subdirectory (e.g., rv32imac)",
@@ -218,7 +234,9 @@ def main():
     cores = ["big", "little"] if args.core == "all" else [args.core]
     all_results = []
     for core in cores:
-        all_results.extend(run_core(core, args.bench, out_dir, args.isa, args.with_wave, sbt_bin))
+        all_results.extend(
+            run_core(core, args.bench, out_dir, args.isa, args.with_wave, sbt_bin, args.config)
+        )
 
     json_path = out_dir / "perf_summary.json"
     md_path = out_dir / "perf_summary.md"

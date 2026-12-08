@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
-"""FuseSoC CAPI2 generator that invokes SpinalHDL (ogremagi.OgreMagiGen) via sbt."""
+"""FuseSoC CAPI2 generator that invokes SpinalHDL (ogremagi.OgreMagiGen) via sbt.
+
+Supports declarative YAML/JSON SoC configs:
+  1. Environment override: OGREMAGI_CONFIG=/abs/or/rel/path/to/config.yaml|json (used by DSE)
+  2. Core preset parameter: config_file (relative to hw/ogremagi/)
+  3. Optional fallback parameters: arch / shared_ram_kb / l2_kb / l2_ways / with_debug
+"""
 
 import os
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 from fusesoc.capi2.generator import Generator
@@ -12,12 +17,6 @@ from fusesoc.capi2.generator import Generator
 
 class OgreMagiSpinalGenerator(Generator):
     def run(self):
-        arch = self.config.get("arch", "asym_dual")
-        shared_ram_kb = int(self.config.get("shared_ram_kb", 64))
-        little_priv_ram_kb = int(self.config.get("little_priv_ram_kb", 32))
-        with_debug = bool(self.config.get("with_debug", False))
-
-        # files_root points to hw/ogremagi/; sbt workspace lives one level up in hw/
         core_dir = Path(self.files_root).resolve()
         hw_dir = core_dir.parent
         repo_root = hw_dir.parent
@@ -31,16 +30,34 @@ class OgreMagiSpinalGenerator(Generator):
         sbt_bin = shutil.which("sbt")
         if sbt_bin is None:
             raise RuntimeError(
-                "Could not find 'sbt' in PATH. Please install sbt (or activate the conda/dev env containing sbt)."
+                "Could not find 'sbt' in PATH. Please install sbt (or activate 'mico_env')."
             )
 
-        gen_args = [
-            f"--out-dir={out_dir}",
-            f"--arch={arch}",
-            f"--shared-ram-kb={shared_ram_kb}",
-            f"--little-priv-ram-kb={little_priv_ram_kb}",
-            f"--with-debug={'true' if with_debug else 'false'}",
-        ]
+        gen_args = [f"--out-dir={out_dir}"]
+
+        # Resolve YAML/JSON config file (OGREMAGI_CONFIG env var takes priority for DSE)
+        env_cfg = os.environ.get("OGREMAGI_CONFIG", "").strip()
+        core_cfg = self.config.get("config_file")
+        if env_cfg:
+            cfg_path = Path(env_cfg)
+            if not cfg_path.is_absolute():
+                cfg_path = (repo_root / cfg_path).resolve()
+            gen_args.append(f"--config={cfg_path}")
+        elif core_cfg:
+            cfg_path = (core_dir / core_cfg).resolve()
+            gen_args.append(f"--config={cfg_path}")
+
+        # Optional explicit CLI overrides from .core generator parameters
+        if "arch" in self.config:
+            gen_args.append(f"--arch={self.config['arch']}")
+        if "shared_ram_kb" in self.config:
+            gen_args.append(f"--shared-ram-kb={int(self.config['shared_ram_kb'])}")
+        if "l2_kb" in self.config:
+            gen_args.append(f"--l2-kb={int(self.config['l2_kb'])}")
+        if "l2_ways" in self.config:
+            gen_args.append(f"--l2-ways={int(self.config['l2_ways'])}")
+        if "with_debug" in self.config:
+            gen_args.append(f"--with-debug={'true' if self.config['with_debug'] else 'false'}")
 
         sbt_cmd = [
             sbt_bin,

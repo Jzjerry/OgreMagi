@@ -1,0 +1,102 @@
+schema_version: 1
+name: single_big_baseline
+description: "Single BigCore Baseline (time-multiplexed System 2 + System 1) + 128KiB L2"
+
+system:
+  arch: single_big
+  freq_mhz: 100
+  shared_ram_kb: 512
+  with_debug: false
+
+memory_hierarchy:
+  coherency: true
+  l2:
+    enable: true
+    size_kb: 128
+    ways: 4
+  little_priv_sram:
+    enable: false
+    base_addr: 0x40000000
+    size_kb: 0
+  ext_mem:
+    enable: false
+    ready_factor: 1.0
+
+cores:
+  big:
+    xlen: 32
+    isa: ["m", "a", "c"]
+    decoders: 2
+    lanes: 2
+    allow_bypass_from: 0
+    late_alu: true
+    relaxed_branch: true
+    aligner_buffer: true
+    dispatcher_buffer: true
+    branch_pred:
+      btb: true
+      btb_sets: 512
+      gshare: true
+      ras: true
+    fetch_l1:
+      enable: true
+      sets: 64
+      ways: 4
+      refill_count: 2
+      prefetch: "nl"
+      reduced_bank: true
+      mem_data_width_min: 64
+    lsu_l1:
+      enable: true
+      sets: 64
+      ways: 4
+      refill_count: 4
+      writeback_count: 4
+      store_buffer_slots: 0
+      store_buffer_ops: 0
+      hardware_prefetch: "none"
+      bypass: true
+      mem_data_width_min: 64
+    accel:
+      type: "none"
+      lanes: 0
+      weight_bits: 4
+
+  little:
+    xlen: 32
+    isa: ["m", "a", "c"]
+    decoders: 1
+    lanes: 1
+    allow_bypass_from: 0
+    late_alu: false
+    relaxed_branch: true
+    aligner_buffer: true
+    dispatcher_buffer: false
+    branch_pred:
+      btb: false
+      btb_sets: 64
+      gshare: false
+      ras: false
+    fetch_l1:
+      enable: true
+      sets: 32
+      ways: 2
+      refill_count: 1
+      prefetch: "none"
+      reduced_bank: false
+      mem_data_width_min: 64
+    lsu_l1:
+      enable: true
+      sets: 32
+      ways: 2
+      refill_count: 2
+      writeback_count: 2
+      store_buffer_slots: 0
+      store_buffer_ops: 0
+      hardware_prefetch: "none"
+      bypass: true
+      mem_data_width_min: 64
+    accel:
+      type: "none"
+      lanes: 0
+      weight_bits: 0

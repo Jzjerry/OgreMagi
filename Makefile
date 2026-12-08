@@ -27,49 +27,77 @@ ifneq ($(TRACE),)
   SIM_ARGS += --trace
 endif
 
-.PHONY: help rtl lint sim-build sim-run sim synth perf perf-big perf-little clean
+.PHONY: help rtl lint sim-build sim-run sim soc-sim test-dual synth perf perf-big perf-little dse-dry dse clean
 
 help:
 	@echo "OgreMagi build & evaluation targets (activate 'mico_env' first):"
-	@echo "  make rtl         [ARCH=asym_dual|single_big|sym_dual_big]  Generate Verilog directly via sbt"
-	@echo "  make lint        [ARCH=...]                                Run Verilator lint via FuseSoC"
-	@echo "  make sim-build   [ARCH=...]                                Build Verilator simulator via FuseSoC"
+	@echo "  make rtl         [CONFIG=specs/presets/asym_dual.yaml]     Generate Verilog directly via sbt"
+	@echo "  make lint        [ARCH=...] [CONFIG=...]                   Run Verilator lint via FuseSoC"
+	@echo "  make sim-build   [ARCH=...] [CONFIG=...]                   Build Verilator simulator via FuseSoC"
 	@echo "  make sim-run     [ARCH=...] [ELF=...] [TRACE=1]            Run existing Verilator simulator"
-	@echo "  make sim         [ARCH=...] [ELF=...] [TRACE=1]            Build and run simulation"
-	@echo "  make synth       [ARCH=...]                                Run Yosys synthesis via FuseSoC"
-	@echo "  make perf        [BENCH=all|coremark|dhrystone]            Run Big & Little standalone perf benchmarks"
-	@echo "  make perf-big    [BENCH=...]                               Run BigCore standalone perf benchmark"
-	@echo "  make perf-little [BENCH=...]                               Run LittleCore standalone perf benchmark"
+	@echo "  make sim         [ARCH=...] [ELF=...] [TRACE=1]            Build and run FuseSoC simulation"
+	@echo "  make soc-sim     [CONFIG=...] [ELF=...] [SOC_SIM_ARGS=...] Run SpinalSim full-SoC sim (OgreMagiSim)"
+	@echo "  make test-dual   [CONFIG=...] [SOC_SIM_ARGS=...]           Build & run dual-core coherency/IPC test"
+	@echo "  make synth       [ARCH=...] [CONFIG=...]                   Run Yosys synthesis via FuseSoC"
+	@echo "  make perf        [CONFIG=...] [BENCH=all|coremark|dhrystone] Run Big & Little standalone perf benchmarks"
+	@echo "  make perf-big    [CONFIG=...] [BENCH=...]                  Run BigCore standalone perf benchmark"
+	@echo "  make perf-little [CONFIG=...] [BENCH=...]                  Run LittleCore standalone perf benchmark"
+	@echo "  make dse-dry     [DSE_SPEC=specs/dse/example_cache_sweep.yaml] Dry-run DSE space expansion & validation"
+	@echo "  make dse         [DSE_SPEC=...] [DSE_ARGS=--resume]        Run Design Space Exploration sweep"
 	@echo "  make clean                                                 Remove FuseSoC build & generated outputs"
 
-BENCH ?= all
+BENCH        ?= all
+L2_KB        ?=
+CONFIG       ?=
+SOC_SIM_ARGS ?=
+DSE_SPEC     ?= specs/dse/example_cache_sweep.yaml
+DSE_ARGS     ?=
+
+CONFIG_FLAG       := $(if $(CONFIG),--config=$(abspath $(CONFIG)),)
+L2_FLAG           := $(if $(L2_KB),--l2-kb=$(L2_KB),)
+FUSESOC_ENV       := $(if $(CONFIG),OGREMAGI_CONFIG=$(abspath $(CONFIG)),)
+SOC_SIM_ELF_FLAG  := $(if $(ELF),--load-elf=$(abspath $(ELF)),)
+SOC_SIM_WAVE_FLAG := $(if $(TRACE),--trace-wave,)
 
 rtl:
-	cd hw && SPINALHDL_PATH=$(abspath hw/cpu/ext/SpinalHDL) $(SBT) -batch "ogremagi/runMain ogremagi.OgreMagiGen --arch=$(ARCH) --out-dir=../build/rtl_$(ARCH)"
+	cd hw && SPINALHDL_PATH=$(abspath hw/cpu/ext/SpinalHDL) $(SBT) -batch "ogremagi/runMain ogremagi.OgreMagiGen $(CONFIG_FLAG) --arch=$(ARCH) $(L2_FLAG) --out-dir=../build/rtl_$(ARCH)"
 
 lint:
-	$(FUSESOC) run --target=lint $(ARCH_FLAG) $(CORE)
+	$(FUSESOC_ENV) $(FUSESOC) run --target=lint $(ARCH_FLAG) $(CORE)
 
 sim-build:
-	$(FUSESOC) run --target=sim --build-only $(ARCH_FLAG) $(CORE)
+	$(FUSESOC_ENV) $(FUSESOC) run --target=sim --build-only $(ARCH_FLAG) $(CORE)
 
 sim-run:
-	$(FUSESOC) run --target=sim --run-only $(ARCH_FLAG) $(CORE) $(SIM_ARGS)
+	$(FUSESOC_ENV) $(FUSESOC) run --target=sim --run-only $(ARCH_FLAG) $(CORE) $(SIM_ARGS)
 
 sim:
-	$(FUSESOC) run --target=sim $(ARCH_FLAG) $(CORE) $(SIM_ARGS)
+	$(FUSESOC_ENV) $(FUSESOC) run --target=sim $(ARCH_FLAG) $(CORE) $(SIM_ARGS)
+
+soc-sim:
+	cd hw && SPINALHDL_PATH=$(abspath hw/cpu/ext/SpinalHDL) $(SBT) -batch "ogremagi/runMain ogremagi.OgreMagiSim $(CONFIG_FLAG) --arch=$(ARCH) $(L2_FLAG) $(SOC_SIM_ELF_FLAG) $(SOC_SIM_WAVE_FLAG) $(SOC_SIM_ARGS)"
+
+test-dual:
+	$(MAKE) -C sw/tests/dual_coherency
+	$(MAKE) soc-sim ARCH=asym_dual ELF=sw/build/dual_coherency.elf SOC_SIM_ARGS="--pass-policy=all --print-stats --timeout-cycles=500000 $(SOC_SIM_ARGS)"
 
 synth:
-	$(FUSESOC) run --target=synth_yosys $(ARCH_FLAG) $(CORE)
+	$(FUSESOC_ENV) $(FUSESOC) run --target=synth_yosys $(ARCH_FLAG) $(CORE)
 
 perf:
-	python3 scripts/run_perf_bench.py --core=all --bench=$(BENCH)
+	python3 scripts/run_perf_bench.py --core=all --bench=$(BENCH) $(CONFIG_FLAG)
 
 perf-big:
-	python3 scripts/run_perf_bench.py --core=big --bench=$(BENCH)
+	python3 scripts/run_perf_bench.py --core=big --bench=$(BENCH) $(CONFIG_FLAG)
 
 perf-little:
-	python3 scripts/run_perf_bench.py --core=little --bench=$(BENCH)
+	python3 scripts/run_perf_bench.py --core=little --bench=$(BENCH) $(CONFIG_FLAG)
+
+dse-dry:
+	python3 scripts/dse/run_dse.py --spec=$(DSE_SPEC) --dry-run $(DSE_ARGS)
+
+dse:
+	python3 scripts/dse/run_dse.py --spec=$(DSE_SPEC) $(DSE_ARGS)
 
 clean:
 	rm -rf build/

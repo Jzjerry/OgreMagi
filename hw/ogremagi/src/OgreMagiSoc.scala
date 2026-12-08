@@ -3,22 +3,29 @@ package ogremagi
 import spinal.core._
 import spinal.core.fiber.Fiber
 import spinal.lib._
+import spinal.lib.bus.misc.SizeMapping
 import spinal.lib.bus.tilelink
-import spinal.lib.bus.tilelink.fabric.Node
+import spinal.lib.bus.tilelink.{M2sSupport, M2sTransfers, S2mParameters}
+import spinal.lib.bus.tilelink.coherent.{CacheFiber, HubFiber}
+import spinal.lib.bus.tilelink.fabric.{Node, SlaveBus}
 import spinal.lib.com.uart.TilelinkUartFiber
 import spinal.lib.misc.{Elf, TilelinkClintFiber}
 import spinal.lib.misc.plic.TilelinkPlicFiber
-import spinal.lib.system.tag.MemoryConnection
+import spinal.lib.system.tag.{MemoryConnection, PMA}
+import vexiiriscv.ParamSimple
 import vexiiriscv.soc.TilelinkVexiiRiscvFiber
 
 /**
- * OgreMagi SoC top-level.
+ * OgreMagi SoC top-level with asymmetric L1 caches and a shared coherent L2.
  *
- * Supports three architectural variants under a unified TileLink fabric:
- *   - asym_dual    : BigCore (hart0) on sharedBus + LittleCore (hart1) with physically isolated
- *                    private SRAM (0x4000_0000) and a controlled bridge to sharedBus.
- *   - single_big   : Single BigCore (hart0) baseline.
- *   - sym_dual_big : Two symmetric BigCores (hart0, hart1) sharing sharedBus.
+ * TileLink fabric topology:
+ *   - Coherent path : cpu.{iBus, lsuL1Bus} -> cBus -> Shared L2 (CacheFiber / HubFiber) -> mBus -> sharedRam
+ *   - Uncached IO   : cpu.dBus -> ioBus -> busXlen / bus32 -> CLINT, PLIC, UART
+ *
+ * Supported architecture baselines:
+ *   - asym_dual    : BigCore (hart0, 16 KiB L1I/L1D) + LittleCore (hart1, 4 KiB L1I/L1D) + Shared L2
+ *   - single_big   : Single BigCore (hart0) + L2
+ *   - sym_dual_big : Two symmetric BigCores (hart0, hart1) + Shared L2
  */
 class OgreMagiSoc(val p: OgreMagiParam) extends Component {
   val io = new Bundle {
@@ -26,59 +33,106 @@ class OgreMagiSoc(val p: OgreMagiParam) extends Component {
     val asyncReset = in Bool()
   }
 
-  val sysClkCd = ClockDomain(io.clk, frequency = FixedFrequency(p.systemFrequency))
+  val sysClkCd  = ClockDomain(io.clk, frequency = FixedFrequency(p.systemFrequency))
   val resetCtrl = sysClkCd(new ResetCtrlFiber().addAsyncReset(io.asyncReset, HIGH))
 
   val system = new ClockingArea(resetCtrl.cd) {
-    // -------------------------------------------------------------------------
-    // Shared TileLink domain (Big core / IPC / Shared SRAM / Peripherals)
-    // -------------------------------------------------------------------------
-    val sharedBus = tilelink.fabric.Node()
-
-    val bigCpu = new TilelinkVexiiRiscvFiber(p.bigCore.plugins(hartId = 0))
-    sharedBus << bigCpu.buses
-    bigCpu.dBus.setDownConnection(a = StreamPipe.S2M)
+    val mainDataWidth = p.bigCore.memDataWidth max p.littleCore.memDataWidth
 
     // -------------------------------------------------------------------------
-    // Optional second core depending on architecture baseline
+    // Instantiate cores according to selected architecture baseline
     // -------------------------------------------------------------------------
-    val littleDomain = (p.arch == ArchMode.AsymDual) generate new Area {
-      val littleCpu = new TilelinkVexiiRiscvFiber(p.littleCore.plugins(hartId = 1))
-      val privBus   = tilelink.fabric.Node()
-      privBus << littleCpu.buses
-      littleCpu.dBus.setDownConnection(a = StreamPipe.S2M)
-
-      // Physically isolated private SRAM: only reachable from littleCpu
-      // TODO: Swap RamFiber to a BlackBox-backed OgreMagiSramFiber for ASIC/Yosys PPA
-      val privRam = new tilelink.fabric.RamFiber(p.littlePrivRamBytes)
-      privRam.up at 0x40000000L of privBus
-
-      // Controlled bridge from little domain to sharedBus (IPC / shared peripherals)
-      val toShared = tilelink.fabric.Node()
-      toShared << privBus
-      toShared.setUpConnection(a = StreamPipe.HALF, d = StreamPipe.HALF)
-      sharedBus << toShared
+    val coreSpecs: Seq[(String, ParamSimple, Int)] = p.arch match {
+      case ArchMode.AsymDual =>
+        Seq(("big", p.bigCore, 0), ("little", p.littleCore, 1))
+      case ArchMode.SingleBig =>
+        Seq(("big", p.bigCore, 0))
+      case ArchMode.SymDualBig =>
+        Seq(("big0", p.bigCore, 0), ("big1", p.bigCore, 1))
     }
 
-    val symBig2 = (p.arch == ArchMode.SymDualBig) generate new Area {
-      val bigCpu1 = new TilelinkVexiiRiscvFiber(p.bigCore.plugins(hartId = 1))
-      sharedBus << bigCpu1.buses
-      bigCpu1.dBus.setDownConnection(a = StreamPipe.S2M)
+    val cpus = coreSpecs.map { case (tag, coreParam, hartId) =>
+      val cpu = new TilelinkVexiiRiscvFiber(coreParam.plugins(hartId = hartId)).setName(s"cpu_$tag")
+      cpu.iBus.setDownConnection { (down, up) =>
+        down.a << up.a.halfPipe().halfPipe()
+        up.d << down.d.m2sPipe()
+      }
+      cpu.lsuL1Bus.setDownConnection(
+        a = StreamPipe.HALF,
+        b = StreamPipe.HALF_KEEP,
+        c = StreamPipe.FULL,
+        d = StreamPipe.M2S_KEEP,
+        e = StreamPipe.HALF
+      )
+      cpu.dBus.setDownConnection(a = StreamPipe.HALF, d = StreamPipe.M2S_KEEP)
+      (tag, cpu)
     }
 
     // -------------------------------------------------------------------------
-    // Shared SRAM (0x8000_0000)
+    // Split Coherent Memory Bus (cBus -> L2 -> mBus) & Uncached IO Bus (ioBus)
     // -------------------------------------------------------------------------
-    val sharedRam = new tilelink.fabric.RamFiber(p.sharedRamBytes)
-    sharedRam.up at 0x80000000L of sharedBus
+    val cBus  = Node()
+    val mBus  = Node()
+    val ioBus = Node()
+
+    mBus.forceDataWidth(mainDataWidth)
+    ioBus.setUpConnection(a = StreamPipe.HALF, d = StreamPipe.NONE)
+
+    for ((_, cpu) <- cpus) {
+      cBus << List(cpu.iBus, cpu.lsuL1Bus)
+      ioBus << List(cpu.dBus)
+    }
+
+    // Shared Coherent L2 Cache (or directory-only HubFiber if l2Bytes == 0)
+    val l2 = (p.l2Bytes > 0) generate new Area {
+      val cache = new CacheFiber(withCtrl = false)
+      cache.parameter.cacheWays     = p.l2Ways
+      cache.parameter.cacheBytes    = p.l2Bytes.toInt
+      cache.parameter.readProcessAt = 2 + (p.l2Bytes >= 512 * 1024).toInt
+
+      cache.up << cBus
+      cache.up.setUpConnection(a = StreamPipe.FULL, c = StreamPipe.FULL, d = StreamPipe.FULL)
+      cache.down.setDownConnection(d = StreamPipe.S2M)
+      cache.down.forceDataWidth(mainDataWidth)
+      mBus << cache.down
+    }
+
+    val hub = (p.l2Bytes == 0) generate new Area {
+      val coherentHub = new HubFiber()
+      coherentHub.up << cBus
+      coherentHub.up.setUpConnection(a = StreamPipe.FULL, c = StreamPipe.FULL)
+      coherentHub.down.forceDataWidth(mainDataWidth)
+      mBus << coherentHub.down
+    }
 
     // -------------------------------------------------------------------------
-    // Peripherals (CLINT / PLIC / UART)
+    // Main Shared Memory (0x8000_0000) behind Shared L2
+    // -------------------------------------------------------------------------
+    val sharedRam = (!p.withExtMem) generate new tilelink.fabric.RamFiber(p.sharedRamBytes)
+    if (!p.withExtMem) {
+      sharedRam.up at 0x80000000L of mBus
+    }
+
+    val extMem = p.withExtMem generate new Area {
+      val bus = new SlaveBus(
+        M2sSupport(
+          transfers = M2sTransfers.allGetPut,
+          dataWidth = mainDataWidth,
+          addressWidth = 31
+        ),
+        S2mParameters.none()
+      )
+      bus.node at SizeMapping(0x80000000L, 0x80000000L) of mBus
+      bus.node.addTags(PMA.MAIN, PMA.EXECUTABLE)
+    }
+
+    // -------------------------------------------------------------------------
+    // Uncached Peripherals (CLINT / PLIC / UART + optional simHost) on ioBus
     // -------------------------------------------------------------------------
     val peripheral = new Area {
       val busXlen = Node()
       busXlen.forceDataWidth(p.bigCore.xlen)
-      busXlen << sharedBus
+      busXlen << ioBus
       busXlen.setUpConnection(a = StreamPipe.HALF, d = StreamPipe.HALF)
 
       val bus32 = Node()
@@ -95,27 +149,34 @@ class OgreMagiSoc(val p: OgreMagiParam) extends Component {
       uart.node at 0x10001000L of bus32
       plic.mapUpInterrupt(1, uart.interrupt)
 
-      // Bind interrupts & timers to all instantiated harts
-      bigCpu.bind(plic)
-      bigCpu.bind(clint)
-
-      if (p.arch == ArchMode.AsymDual) {
-        littleDomain.littleCpu.bind(plic)
-        littleDomain.littleCpu.bind(clint)
+      // Simulation-only PeripheralEmulator portal (0x1000_0000..0x1000_0fff, compatible with NaxSoftware)
+      val simHost = p.withSimHost generate new Area {
+        val bus = new SlaveBus(
+          M2sSupport(
+            transfers = M2sTransfers.allGetPut,
+            dataWidth = 32,
+            addressWidth = 12
+          ),
+          S2mParameters.none()
+        )
+        bus.node at SizeMapping(0x10000000L, 0x1000L) of bus32
       }
-      if (p.arch == ArchMode.SymDualBig) {
-        symBig2.bigCpu1.bind(plic)
-        symBig2.bigCpu1.bind(clint)
+
+      for ((_, cpu) <- cpus) {
+        cpu.bind(plic)
+        cpu.bind(clint)
       }
     }
 
     val patcher = Fiber patch new Area {
-      p.ramElf.foreach(new Elf(_, p.bigCore.xlen).init(sharedRam.thread.logic.mem, 0x80000000L))
-      println("[OgreMagiSoc] BigCore memory map:")
-      println(MemoryConnection.getMemoryTransfers(bigCpu.dBus).mkString("\n"))
-      if (p.arch == ArchMode.AsymDual) {
-        println("[OgreMagiSoc] LittleCore memory map:")
-        println(MemoryConnection.getMemoryTransfers(littleDomain.littleCpu.dBus).mkString("\n"))
+      if (!p.withExtMem) {
+        p.ramElf.foreach(new Elf(_, p.bigCore.xlen).init(sharedRam.thread.logic.mem, 0x80000000L))
+      }
+      for ((tag, cpu) <- cpus) {
+        println(s"[OgreMagiSoc] Core '$tag' cached (L1D) memory map:")
+        println(MemoryConnection.getMemoryTransfers(cpu.lsuL1Bus).mkString("\n"))
+        println(s"[OgreMagiSoc] Core '$tag' uncached (IO) memory map:")
+        println(MemoryConnection.getMemoryTransfers(cpu.dBus).mkString("\n"))
       }
     }
   }

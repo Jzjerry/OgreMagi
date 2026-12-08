@@ -1,5 +1,6 @@
 # FuseSoC & EDA build artifacts
 build/
+sw/build/
 *.vcd
 *.fst
 *.log
