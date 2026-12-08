@@ -26,20 +26,30 @@ class OgreMagiParam {
   val littleCore = new ParamSimple()
 
   def applyDefaultCoreConfigs(): Unit = {
-    // Big core defaults
-    bigCore.xlen          = 32
-    bigCore.decoders      = 2
-    bigCore.lanes         = 2
-    bigCore.fetchForkAt   = 1
-    bigCore.lsuPmaAt      = 1
-    bigCore.lsuForkAt     = 1
-    bigCore.relaxedBranch = true
-    bigCore.resetVector   = 0x80000000L
+    // Big core defaults (System 2 / Brain): dual-issue + branch prediction + late ALU
+    bigCore.xlen                 = 32
+    bigCore.addISA("m", "c")
+    bigCore.decoders             = 2
+    bigCore.lanes                = 2
+    bigCore.allowBypassFrom      = 0
+    bigCore.withLateAlu          = true
+    bigCore.withBtb              = true
+    bigCore.withGShare           = true
+    bigCore.withRas              = true
+    bigCore.withAlignerBuffer    = true
+    bigCore.withDispatcherBuffer = true
+    bigCore.fetchForkAt          = 1
+    bigCore.lsuPmaAt             = 1
+    bigCore.lsuForkAt            = 1
+    bigCore.relaxedBranch        = true
+    bigCore.resetVector          = 0x80000000L
 
-    // Little core defaults (boots from its isolated private SRAM in asym_dual mode)
+    // Little core defaults (System 1 / Cerebellum): lean deterministic single-issue
     littleCore.xlen          = 32
+    littleCore.addISA("m", "c")
     littleCore.decoders      = 1
     littleCore.lanes         = 1
+    littleCore.allowBypassFrom = 0
     littleCore.fetchForkAt   = 1
     littleCore.lsuPmaAt      = 1
     littleCore.lsuForkAt     = 1
@@ -72,5 +82,7 @@ class OgreMagiParam {
   def legalize(): Unit = {
     bigCore.privParam.withDebug    = withDebug
     littleCore.privParam.withDebug = withDebug
+    bigCore.fixIsaParams()
+    littleCore.fixIsaParams()
   }
 }
